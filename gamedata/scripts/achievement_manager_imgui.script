@@ -1,20 +1,50 @@
 ACHIEVEMENT_MANAGER_MENU = "Achievement Manager"
 achievement_manager_window_visible = false
 
--- Helper function to get all active tasks
-local function get_active_tasks()
-    local tm = task_manager.get_task_manager()
-    local tasks = {}
+-- Helper function to get all achievements
+local function get_all_achievements()
+    local achievements = {}
+    if not ini_sys then return achievements end
 
-    if not tm then return tasks end
+    -- First collect all achievements in a temporary table
+    local temp_achievements = {}
+    local line_count = ini_sys:line_count("achievements") or 0
+    for i = 0, line_count - 1 do
+        local _, section, _ = ini_sys:r_line("achievements", i, "", "")
 
-    for task_id, task in pairs(tm.task_info) do
-        if task and task.t then
-            tasks[task_id] = task
+        local ignore = ini_sys:r_bool_ex(section, "ignore", false)
+        local story = ini_sys:r_bool_ex(section, "story", false)
+        local ironman = ini_sys:r_bool_ex(section, "ironman", false)
+        local warfare = ini_sys:r_bool_ex(section, "warfare", false)
+
+        local is_story = (story and not has_alife_info("story_mode_disabled"))
+        local is_ironman = (ironman and IsHardcoreMode())
+        local is_warfare = (warfare and _G.WARFARE)
+
+        if (not (story or ironman or warfare))
+        or (is_story and not ironman)
+        or (is_story and is_ironman)
+        or (is_warfare)
+        then
+            local name = ini_sys:r_string_ex(section, "name", "", "")
+            name = game.translate_string(name)
+
+            if (not ignore) then
+                table.insert(temp_achievements, {
+                    id = section,
+                    name = name,
+                    is_unlocked = has_alife_info(section)
+                })
+            end
         end
     end
 
-    return tasks
+    -- Sort achievements by name
+    table.sort(temp_achievements, function(a, b)
+        return a.name < b.name
+    end)
+
+    return temp_achievements
 end
 
 local win1251_to_utf8_map = {
@@ -73,16 +103,8 @@ local function win1251_to_utf8(str)
     return result
 end
 
--- Update the get_task_name function to use the conversion
-function get_task_name(task_id)
-    local title_functor = task_manager.task_ini:r_string_ex(task_id,"title_functor") or "condlist"
-    local title = game.translate_string(task_manager.task_ini:r_string_ex(task_id, "title")) or "error"
-    local current_title = db.actor and task_functor[title_functor](task_id, "title", title, nil)
-    return win1251_to_utf8(current_title)
-end
-
 function on_game_start()
-    -- Register Task Manager toggle in Mods menu
+    -- Register Achievement Manager toggle in Mods menu
     ImGui.Groups.Mods.Widget(function()
         local clicked
         clicked, achievement_manager_window_visible = ImGui.MenuItem(ACHIEVEMENT_MANAGER_MENU, nil, achievement_manager_window_visible, true)
@@ -96,40 +118,37 @@ function on_game_start()
 
             if expanded then
                 -- Create table headers
-                if ImGui.BeginTable("TasksTable", 4, 3, vector2(0,0), 0) then -- 3 = Borders(1) + RowBg(2)
-                    ImGui.TableSetupColumn("Task", 2, 0, 0) -- 2 = WidthFixed
-                    ImGui.TableSetupColumn("Complete", 2, 0, 0) -- 2 = WidthFixed
-                    ImGui.TableSetupColumn("Fail", 2, 0, 0) -- 2 = WidthFixed
-                    ImGui.TableSetupColumn("Cancel", 2, 0, 0) -- 2 = WidthFixed
+                if ImGui.BeginTable("AchievementsTable", 4, 3, vector2(0,0), 0) then
+                    ImGui.TableSetupColumn("ID", 2, 0, 0)
+                    ImGui.TableSetupColumn("Name", 2, 0, 0)
+                    ImGui.TableSetupColumn("Is Unlocked", 2, 0, 0)
+                    ImGui.TableSetupColumn("Unlock", 2, 0, 0)
                     ImGui.TableHeadersRow()
 
-                    -- Get all active tasks
-                    local tasks = get_active_tasks()
+                    -- Get all achievements
+                    local achievements = get_all_achievements()
 
-                    -- Display tasks and controls
-                    for task_id, task in pairs(tasks) do
+                    -- Display achievements and controls
+                    for _, achievement in ipairs(achievements) do
                         ImGui.TableNextRow()
 
-                        -- Task ID column
+                        -- ID column
                         ImGui.TableNextColumn()
-                        ImGui.Text(get_task_name(task_id))
+                        ImGui.Text(achievement.id)
 
-                        -- Complete button column
+                        -- Name column
                         ImGui.TableNextColumn()
-                        if ImGui.SmallButton("Complete##" .. task_id) then
-                            task_manager.get_task_manager():set_task_completed(task_id)
-                        end
+                        ImGui.Text(win1251_to_utf8(achievement.name))
 
-                        -- Fail button column
+                        -- Status column
                         ImGui.TableNextColumn()
-                        if ImGui.SmallButton("Fail##" .. task_id) then
-                            task_manager.get_task_manager():set_task_failed(task_id)
-                        end
+                        ImGui.Text(achievement.is_unlocked and "Yes" or "No")
 
-                        -- Cancel button column
+                        -- Unlock button column
                         ImGui.TableNextColumn()
-                        if ImGui.SmallButton("Cancel##" .. task_id) then
-                            task_manager.get_task_manager():set_task_cancelled(task_id)
+                        if not achievement.is_unlocked and ImGui.SmallButton("Unlock##" .. achievement.id) then
+                            local message = utils_data.parse_string_keys(game.translate_string("st_achievement_unlocked_with_cheat"), { ["name"]=achievement.name} )
+                            SendScriptCallback("actor_on_achievement_earned", achievement.id, message)
                         end
                     end
 
